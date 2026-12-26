@@ -3,6 +3,7 @@ import os
 import platform
 import shutil
 import subprocess
+import uuid
 
 import psutil
 
@@ -160,7 +161,20 @@ class SystemUtils:
         硬链接
         """
         try:
-            if platform.release().find("-z4-") >= 0:
+            release = platform.release()
+            if "-z4pro-" in release:
+                # 极影视会漏掉直接创建的硬链接。先在目标目录建临时链接，再通过改名触发索引。
+                dest = os.path.normpath(dest)
+                tmp = os.path.join(os.path.dirname(dest), f".nastool-{uuid.uuid4().hex}.tmp")
+                os.link(os.path.normpath(src), tmp)
+                try:
+                    if os.path.lexists(dest):
+                        raise FileExistsError(dest)
+                    os.rename(tmp, dest)
+                finally:
+                    if os.path.lexists(tmp):
+                        os.unlink(tmp)
+            elif "-z4-" in release:
                 # 兼容极空间Z4
                 tmp = os.path.normpath(os.path.join(PathUtils.get_parent_paths(dest, 2),
                                                     os.path.basename(dest)))

@@ -1,4 +1,5 @@
 import os
+import platform
 import threading
 import traceback
 
@@ -12,7 +13,7 @@ from app.filetransfer import FileTransfer
 from app.helper import DbHelper
 from app.utils import PathUtils, ExceptionUtils
 from app.utils.commons import singleton
-from app.utils.types import SyncType
+from app.utils.types import RmtMode, SyncType
 from config import RMT_MEDIAEXT
 
 lock = threading.Lock()
@@ -23,13 +24,21 @@ class FileMonitorHandler(FileSystemEventHandler):
     目录监控响应类
     """
 
-    def __init__(self, monpath, sync, **kwargs):
+    def __init__(self, monpath, sync, wait_for_close=False, **kwargs):
         super(FileMonitorHandler, self).__init__(**kwargs)
         self._watch_path = monpath
         self.sync = sync
+        self._wait_for_close = wait_for_close
 
     def on_created(self, event):
+        # qB 跨挂载点搬运时会先创建空文件。此时入库会让极影视记录不完整的大小。
+        if self._wait_for_close and not event.is_synthetic:
+            return
         self.sync.file_change_handler(event, "创建", event.src_path)
+
+    def on_closed(self, event):
+        if self._wait_for_close:
+            self.sync.file_change_handler(event, "写入完成", event.src_path)
 
     def on_moved(self, event):
         self.sync.file_change_handler(event, "移动", event.dest_path)
@@ -343,7 +352,13 @@ class Sync(object):
                     # 内部处理系统操作类型选择最优解
                     observer = Observer(timeout=10)
                 self._observer.append(observer)
-                observer.schedule(FileMonitorHandler(mon_path, self), path=mon_path, recursive=True)
+                wait_for_close = (
+                    "-z4pro-" in platform.release()
+                    and ModuleConf.RMT_MODES.get(sync_path_conf.get("syncmod")) == RmtMode.LINK
+                    and not sync_path_conf.get("compatibility")
+                )
+                handler = FileMonitorHandler(mon_path, self, wait_for_close=wait_for_close)
+                observer.schedule(handler, path=mon_path, recursive=True)
                 observer.daemon = True
                 observer.start()
                 log.info(f"{mon_path} 的监控服务启动")
